@@ -1,7 +1,8 @@
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Users, GraduationCap, Map, ArrowRight, CheckCircle } from 'lucide-react';
 import { api } from '../api/client';
+import { useAuthStore } from '../store/authStore';
 import CareerPathCard from '../components/CareerPathCard';
 import { CareerPath } from '../types';
 
@@ -11,7 +12,17 @@ interface Stats {
   completedPaths: number;
 }
 
+const ROLE_HOME: Record<string, string> = {
+  MENTEE: '/dashboard',
+  ADMIN: '/admin/mentees',
+  MENTOR: '/mentors',
+};
+
 export default function Landing() {
+  const user = useAuthStore((s) => s.user);
+  if (user && user.status === 'ACTIVE') {
+    return <Navigate to={ROLE_HOME[user.role] ?? '/dashboard'} replace />;
+  }
   const { data: statsData } = useQuery({
     queryKey: ['publicStats'],
     queryFn: () => api.getPublicStats().then((r) => r.data.data as Stats),

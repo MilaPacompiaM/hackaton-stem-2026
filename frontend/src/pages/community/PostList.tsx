@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Plus, MessageSquare, Calendar, Image as ImageIcon, X } from 'lucide-react';
+import { Loader2, Plus, MessageSquare, Calendar, Image as ImageIcon, X, Search } from 'lucide-react';
 import { api, getImageUrl } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../hooks/useToast';
@@ -9,8 +9,18 @@ import Avatar from '../../components/Avatar';
 import Modal from '../../components/Modal';
 import { Post } from '../../types';
 
+function useDebounce(value: string, delay: number) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
+
 export default function PostList() {
   const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
@@ -18,15 +28,21 @@ export default function PostList() {
   const { user } = useAuthStore();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ['posts', page],
-    queryFn: () => api.getPosts(page).then((r) => r.data),
+  const search = useDebounce(searchInput, 350);
+
+  // Reset to page 1 whenever search changes
+  useEffect(() => { setPage(1); }, [search]);
+
+  const { data, isLoading, isError, isFetching } = useQuery({
+    queryKey: ['posts', page, search],
+    queryFn: () => api.getPosts(page, search).then((r) => r.data),
     placeholderData: (prev) => prev,
   });
 
   const posts: Post[] = data?.data?.posts ?? data?.data ?? [];
-  const total: number = data?.data?.total ?? posts.length;
+  const total: number = data?.data?.total ?? data?.pagination?.total ?? posts.length;
   const totalPages = Math.max(1, Math.ceil(total / 10));
 
   const createMutation = useMutation({
@@ -60,9 +76,15 @@ export default function PostList() {
     onError: () => toast.error('Failed to delete post'),
   });
 
+  const clearSearch = () => {
+    setSearchInput('');
+    searchRef.current?.focus();
+  };
+
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="flex items-center justify-between mb-8">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6 flex-wrap gap-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Community</h1>
           <p className="text-gray-500 dark:text-gray-400 mt-1">
@@ -80,6 +102,37 @@ export default function PostList() {
         )}
       </div>
 
+      {/* Search bar */}
+      <div className="relative mb-6">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+        <input
+          ref={searchRef}
+          type="text"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="Search by title or description..."
+          className="w-full pl-10 pr-10 py-2.5 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-colors"
+        />
+        {searchInput && (
+          <button
+            onClick={clearSearch}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Result count when searching */}
+      {search && !isLoading && (
+        <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+          {total === 0
+            ? `No posts found for "${search}"`
+            : `${total} post${total !== 1 ? 's' : ''} found for "${search}"`}
+        </p>
+      )}
+
+      {/* Posts list */}
       {isLoading ? (
         <div className="flex items-center justify-center py-16">
           <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
@@ -88,10 +141,23 @@ export default function PostList() {
         <div className="text-center py-16 text-red-500">Failed to load posts.</div>
       ) : posts.length === 0 ? (
         <div className="text-center py-16 text-gray-500 dark:text-gray-400">
-          No posts yet. Be the first to start a conversation!
+          {search ? (
+            <div className="space-y-2">
+              <Search className="w-10 h-10 mx-auto opacity-30" />
+              <p>No posts match your search.</p>
+              <button
+                onClick={clearSearch}
+                className="text-brand-600 hover:underline text-sm"
+              >
+                Clear search
+              </button>
+            </div>
+          ) : (
+            'No posts yet. Be the first to start a conversation!'
+          )}
         </div>
       ) : (
-        <div className="flex flex-col gap-4">
+        <div className={`flex flex-col gap-4 transition-opacity ${isFetching ? 'opacity-60' : 'opacity-100'}`}>
           {posts.map((post) => (
             <div
               key={post.id}
@@ -100,7 +166,7 @@ export default function PostList() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <Avatar
-                    src={post.author.avatarUrl}
+                    src={getImageUrl(post.author.avatarUrl)}
                     name={post.author.name}
                     size="sm"
                     isVerified={post.author.isVerified}
@@ -115,10 +181,11 @@ export default function PostList() {
                     </div>
                   </div>
                 </div>
-                {user && user.id === post.author.id && (
+                {user && (user.id === post.author.id || user.role === 'ADMIN') && (
                   <button
                     onClick={() => deleteMutation.mutate(post.id)}
                     className="p-1.5 text-gray-400 hover:text-red-500 transition-colors"
+                    title="Delete post"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -127,10 +194,10 @@ export default function PostList() {
 
               <Link to={`/community/${post.id}`} className="block mt-3 group">
                 <h3 className="font-semibold text-gray-900 dark:text-white group-hover:text-brand-600 transition-colors">
-                  {post.title}
+                  <Highlight text={post.title} query={search} />
                 </h3>
                 <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">
-                  {post.body}
+                  <Highlight text={post.body} query={search} />
                 </p>
               </Link>
 
@@ -241,5 +308,28 @@ export default function PostList() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+// ── Highlight matching text ──────────────────────────────────────────────────
+function Highlight({ text, query }: { text: string; query: string }) {
+  if (!query) return <>{text}</>;
+  const regex = new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+  const parts = text.split(regex);
+  return (
+    <>
+      {parts.map((part, i) =>
+        regex.test(part) ? (
+          <mark
+            key={i}
+            className="bg-yellow-200 dark:bg-yellow-800 text-gray-900 dark:text-white rounded px-0.5"
+          >
+            {part}
+          </mark>
+        ) : (
+          part
+        )
+      )}
+    </>
   );
 }

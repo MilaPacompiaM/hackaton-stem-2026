@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { Op } from 'sequelize';
 import { z } from 'zod';
 import { Post } from '../models/Post';
 import { Comment } from '../models/Comment';
@@ -18,14 +19,24 @@ const createCommentSchema = z.object({
   body: z.string().min(1).max(2000),
 });
 
-// GET /api/posts — public, paginated
+// GET /api/posts — public, paginated, searchable
 router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const page = Math.max(1, parseInt(req.query.page as string) || 1);
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string) || 10));
     const offset = (page - 1) * limit;
+    const search = (req.query.search as string | undefined)?.trim();
+
+    const where: any = {};
+    if (search) {
+      where[Op.or] = [
+        { title: { [Op.iLike]: `%${search}%` } },
+        { body: { [Op.iLike]: `%${search}%` } },
+      ];
+    }
 
     const { rows: posts, count } = await Post.findAndCountAll({
+      where,
       include: [
         {
           model: User,

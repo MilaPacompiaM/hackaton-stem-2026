@@ -76,7 +76,7 @@ export const api = {
   getMyQuizResult: () => apiClient.get('/quiz/my-result'),
 
   // Posts
-  getPosts: (page = 1) => apiClient.get('/posts', { params: { page } }),
+  getPosts: (page = 1, search = '') => apiClient.get('/posts', { params: { page, ...(search ? { search } : {}) } }),
   getPost: (id: number) => apiClient.get(`/posts/${id}`),
   createPost: (data: unknown) => apiClient.post('/posts', data),
   deletePost: (id: number) => apiClient.delete(`/posts/${id}`),
